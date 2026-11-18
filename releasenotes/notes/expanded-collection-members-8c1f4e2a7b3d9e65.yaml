@@ -1,0 +1,37 @@
+---
+features:
+  - |
+    Adds ``ResourceBase._get_expanded_resource()``, which requests a
+    resource with ``$expand=.`` and is now used by
+    ``System.storage_expanded``, ``System.simple_storage_expanded`` and
+    ``System.chassis_expanded``. The query is left out when the service
+    root reports that the period option of ``$expand`` is not supported,
+    and the resource is requested again without it when the service
+    rejects it with HTTP 400, 501 or 507.
+  - |
+    Building collection members from an expanded collection is now shared
+    by ``ResourceCollectionBase`` and enabled per collection with
+    ``_supports_expanded_members``. Members returned as references are
+    fetched individually while inlined members are used as is, as allowed
+    for members a service cannot expand.
+upgrade:
+  - |
+    ``Sushy.protocol_features_supported.expand_query`` is now an object with
+    ``expand_all``, ``levels``, ``links``, ``no_links`` and ``max_levels``
+    attributes, matching the ServiceRoot ``ExpandQuery`` schema, or None
+    when the service does not report it as an object. It previously
+    returned the raw JSON value.
+  - |
+    The ``*_expanded`` properties now request ``$expand=.`` instead of
+    ``$expand=.($levels=1)``. The Redfish specification defines a default
+    ``$levels`` of 1, so the result is the same, and services that support
+    the period option but not ``$levels`` are no longer sent it.
+    ``sushy.resources.system.system.EXPAND_QUERY`` is kept as an alias of
+    the new ``sushy.utils.EXPAND_NO_LINKS_QUERY``.
+fixes:
+  - |
+    A collection member carrying annotations next to ``@odata.id``, such as
+    ``@odata.etag`` or ``@Message.ExtendedInfo``, is now treated as a
+    reference and fetched instead of being parsed as an empty resource, and
+    a member without ``@odata.id`` is skipped with a warning instead of
+    raising ``KeyError``.

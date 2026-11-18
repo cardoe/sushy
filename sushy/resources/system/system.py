@@ -42,7 +42,8 @@ from sushy import utils
 
 LOG = logging.getLogger(__name__)
 
-EXPAND_QUERY = '?$expand=.($levels=1)'
+# NOTE: kept for compatibility, use sushy.utils.EXPAND_NO_LINKS_QUERY
+EXPAND_QUERY = utils.EXPAND_NO_LINKS_QUERY
 
 
 def _parse_last_reset_time(value):
@@ -639,12 +640,8 @@ class System(base.ResourceBase):
             is missing.
         """
         path = utils.get_sub_resource_path_by(self, "SimpleStorage")
-        path = f'{path}{EXPAND_QUERY}'
-
-        return sys_simple_storage.SimpleStorageCollection(
-            self._conn, path,
-            redfish_version=self.redfish_version,
-            registries=self.registries, root=self.root)
+        return self._get_expanded_resource(
+            sys_simple_storage.SimpleStorageCollection, path)
 
     @property
     @utils.cache_it
@@ -687,12 +684,7 @@ class System(base.ResourceBase):
             is missing.
         """
         path = utils.get_sub_resource_path_by(self, "Storage")
-        path = f'{path}{EXPAND_QUERY}'
-
-        return sys_storage.StorageCollection(
-            self._conn, path,
-            redfish_version=self.redfish_version,
-            registries=self.registries, root=self.root)
+        return self._get_expanded_resource(sys_storage.StorageCollection, path)
 
     @property
     @utils.cache_it
@@ -757,7 +749,8 @@ class System(base.ResourceBase):
         """
         paths = utils.get_sub_resource_path_by(
             self, ["Links", "Chassis"], is_collection=True)
-        paths = [f'{path}{EXPAND_QUERY}' for path in paths]
+        return [self._get_expanded_resource(chassis.Chassis, path)
+                for path in paths]
 
         return [chassis.Chassis(self._conn, path,
                                 redfish_version=self.redfish_version,

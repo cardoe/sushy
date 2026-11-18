@@ -67,7 +67,12 @@ class MainTestCase(base.TestCase):
                          self.root.uuid)
         self.assertEqual('Product', self.root.product)
         self.assertTrue(self.root.protocol_features_supported.excerpt_query)
-        self.assertFalse(self.root.protocol_features_supported.expand_query)
+        expand_query = self.root.protocol_features_supported.expand_query
+        self.assertFalse(expand_query.expand_all)
+        self.assertTrue(expand_query.levels)
+        self.assertFalse(expand_query.links)
+        self.assertEqual(3, expand_query.max_levels)
+        self.assertTrue(expand_query.no_links)
         self.assertTrue(self.root.protocol_features_supported.filter_query)
         self.assertTrue(
             self.root.protocol_features_supported.only_member_query)
@@ -82,6 +87,18 @@ class MainTestCase(base.TestCase):
                          self.root._session_service_path)
         self.assertEqual('/redfish/v1/CompositionService',
                          self.root._composition_service_path)
+
+    def test__parse_attributes_expand_query_legacy_boolean(self):
+        self.json_doc['ProtocolFeaturesSupported']['ExpandQuery'] = True
+        self.root._parse_attributes(self.json_doc)
+        self.assertIsNone(
+            self.root.protocol_features_supported.expand_query)
+
+    def test__parse_attributes_expand_query_missing(self):
+        self.json_doc['ProtocolFeaturesSupported'].pop('ExpandQuery')
+        self.root._parse_attributes(self.json_doc)
+        self.assertIsNone(
+            self.root.protocol_features_supported.expand_query)
 
     @mock.patch.object(connector, 'Connector', autospec=True)
     def test__init_throws_exception(self, mock_Connector):

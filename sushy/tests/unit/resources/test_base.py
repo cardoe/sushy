@@ -214,6 +214,28 @@ class TestResource(resource_base.ResourceBase):
         pass
 
 
+class TestExpandableResource(resource_base.ResourceBase):
+    """A concrete Test Resource that can be built from expanded JSON"""
+
+    identity = resource_base.Field('Id')
+
+    def __init__(self, connector, path, redfish_version=None,
+                 registries=None, root=None, json_doc=None):
+        super().__init__(connector, path, redfish_version=redfish_version,
+                         registries=registries, root=root,
+                         json_doc=json_doc)
+
+
+class TestExpandableResourceCollection(resource_base.ResourceCollectionBase):
+    """A concrete Test Resource Collection supporting expanded members"""
+
+    _supports_expanded_members = True
+
+    @property
+    def _resource_type(self):
+        return TestExpandableResource
+
+
 class TestResourceCollection(resource_base.ResourceCollectionBase):
     """A concrete Test Resource Collection to test against"""
 
@@ -318,6 +340,185 @@ class ResourceCollectionBaseTestCase(base.TestCase):
     def test_get_members_caching(self):
         result = self._validate_get_members_result(('1', '2'))
         self.assertIs(result, self.test_resource_collection.get_members())
+
+    def test_get_members_expanded_not_expandable(self):
+        # Inlined members are ignored unless the collection opts in.
+        self.conn.get.return_value.json.return_value = {
+            'Members': [{'@odata.id': 'Fakes/1', 'Id': '1'}]}
+        collection = TestResourceCollection(self.conn)
+        self.conn.reset_mock()
+        self.conn.get.return_value.json.return_value = {}
+
+        members = collection.get_members()
+
+        # Fetched individually rather than built from the inlined JSON.
+        self.assertEqual(['Fakes/1'], [m.identity for m in members])
+        self.assertEqual(1, self.conn.get.call_count)
+
+
+class ExpandedResourceCollectionTestCase(base.TestCase):
+
+    def setUp(self):
+        super().setUp()
+        self.conn = mock.MagicMock()
+
+    def _collection(self, members):
+        self.conn.get.return_value.json.return_value = {
+            '@odata.id': '/redfish/v1/Fakes',
+            'Name': 'Fakes',
+            'Members': members}
+        collection = TestExpandableResourceCollection(
+            self.conn, '/redfish/v1/Fakes', redfish_version='1.0.x')
+        self.conn.reset_mock()
+        return collection
+
+    def test_get_members_expanded(self):
+        collection = self._collection([
+            {'@odata.id': '/redfish/v1/Fakes/1', 'Id': '1'},
+            {'@odata.id': '/redfish/v1/Fakes/2/', 'Id': '2'}])
+
+        members = collection.get_members()
+
+        self.conn.get.assert_not_called()
+        self.assertEqual(['1', '2'], [m.identity for m in members])
+        self.assertEqual(['/redfish/v1/Fakes/1', '/redfish/v1/Fakes/2'],
+                         [m.path for m in members])
+        self.assertEqual('1.0.x', members[0].redfish_version)
+        self.assertIs(members, collection.get_members())
+
+    def test_get_members_references(self):
+        collection = self._collection([
+            {'@odata.id': '/redfish/v1/Fakes/1'},
+            {'@odata.id': '/redfish/v1/Fakes/2', '@odata.etag': 'W/"2"'}])
+        self.conn.get.return_value.json.side_effect = [{'Id': '1'},
+                                                       {'Id': '2'}]
+
+        members = collection.get_members()
+
+        self.assertEqual(['1', '2'], [m.identity for m in members])
+        self.conn.get.assert_has_calls([
+            mock.call(path='/redfish/v1/Fakes/1'),
+            mock.call(path='/redfish/v1/Fakes/2')], any_order=True)
+
+    def test_get_members_partially_expanded(self):
+        # A member the service could not expand is returned as a
+        # reference with extended info and is the only one fetched.
+        collection = self._collection([
+            {'@odata.id': '/redfish/v1/Fakes/1', 'Id': '1'},
+            {'@odata.id': '/redfish/v1/Fakes/2',
+             '@Message.ExtendedInfo': [{'MessageId': 'Base.1.0.Timeout'}]}])
+        self.conn.get.return_value.json.return_value = {'Id': '2'}
+
+        members = collection.get_members()
+
+        self.assertEqual(['1', '2'], [m.identity for m in members])
+        self.conn.get.assert_called_once_with(path='/redfish/v1/Fakes/2')
+
+    @mock.patch.object(resource_base.LOG, 'warning', autospec=True)
+    def test_get_members_reference_not_found(self, log_mock):
+        collection = self._collection([
+            {'@odata.id': '/redfish/v1/Fakes/1', 'Id': '1'},
+            {'@odata.id': '/redfish/v1/Fakes/2'}])
+        self.conn.get.side_effect = exceptions.ResourceNotFoundError(
+            method='GET', url='/redfish/v1/Fakes/2',
+            response=mock.MagicMock(status_code=404))
+
+        members = collection.get_members()
+
+        self.assertEqual(['1'], [m.identity for m in members])
+        self.assertEqual(1, log_mock.call_count)
+
+    @mock.patch.object(resource_base.LOG, 'warning', autospec=True)
+    def test_get_members_expanded_missing_odata_id(self, log_mock):
+        collection = self._collection([
+            {'@odata.id': '/redfish/v1/Fakes/1', 'Id': '1'},
+            {'Id': '2'}])
+
+        members = collection.get_members()
+
+        self.conn.get.assert_not_called()
+        self.assertEqual(['1'], [m.identity for m in members])
+        self.assertEqual(1, log_mock.call_count)
+
+    def test_get_members_empty(self):
+        collection = self._collection([])
+        self.assertEqual([], collection.get_members())
+        self.conn.get.assert_not_called()
+
+
+class GetExpandedResourceTestCase(base.TestCase):
+
+    def setUp(self):
+        super().setUp()
+        self.conn = mock.MagicMock()
+        self.root = mock.Mock(spec=['protocol_features_supported'])
+        self.resource = BaseResource(connector=self.conn, path='/Foo',
+                                     redfish_version='1.0.2',
+                                     root=self.root)
+        self.conn.reset_mock()
+
+    def _set_no_links(self, value):
+        features = self.root.protocol_features_supported
+        features.expand_query.no_links = value
+
+    def _http_error(self, status_code):
+        return exceptions.HTTPError(
+            method='GET', url='/Bar?$expand=.',
+            response=mock.MagicMock(status_code=status_code))
+
+    @mock.patch.object(TestExpandableResourceCollection, '__init__',
+                       autospec=True, return_value=None)
+    def test_expand_supported(self, init_mock):
+        self._set_no_links(True)
+        result = self.resource._get_expanded_resource(
+            TestExpandableResourceCollection, '/Bar')
+        self.assertIsInstance(result, TestExpandableResourceCollection)
+        init_mock.assert_called_once_with(
+            mock.ANY, self.conn, '/Bar?$expand=.', redfish_version='1.0.2',
+            registries=None, root=self.root)
+
+    @mock.patch.object(TestExpandableResourceCollection, '__init__',
+                       autospec=True, return_value=None)
+    def test_expand_not_reported(self, init_mock):
+        self.root.protocol_features_supported = None
+        self.resource._get_expanded_resource(
+            TestExpandableResourceCollection, '/Bar')
+        init_mock.assert_called_once_with(
+            mock.ANY, self.conn, '/Bar?$expand=.', redfish_version='1.0.2',
+            registries=None, root=self.root)
+
+    @mock.patch.object(TestExpandableResourceCollection, '__init__',
+                       autospec=True, return_value=None)
+    def test_expand_not_supported(self, init_mock):
+        self._set_no_links(False)
+        self.resource._get_expanded_resource(
+            TestExpandableResourceCollection, '/Bar')
+        init_mock.assert_called_once_with(
+            mock.ANY, self.conn, '/Bar', redfish_version='1.0.2',
+            registries=None, root=self.root)
+
+    @mock.patch.object(resource_base.LOG, 'warning', autospec=True)
+    @mock.patch.object(TestExpandableResourceCollection, '__init__',
+                       autospec=True)
+    def test_expand_rejected_retries(self, init_mock, log_mock):
+        for status_code in (400, 501, 507):
+            init_mock.reset_mock()
+            init_mock.side_effect = [self._http_error(status_code), None]
+            self.resource._get_expanded_resource(
+                TestExpandableResourceCollection, '/Bar')
+            self.assertEqual(
+                ['/Bar?$expand=.', '/Bar'],
+                [c.args[2] for c in init_mock.call_args_list])
+        self.assertEqual(3, log_mock.call_count)
+
+    @mock.patch.object(TestExpandableResourceCollection, '__init__',
+                       autospec=True)
+    def test_expand_other_error_raised(self, init_mock):
+        init_mock.side_effect = self._http_error(500)
+        self.assertRaises(
+            exceptions.HTTPError, self.resource._get_expanded_resource,
+            TestExpandableResourceCollection, '/Bar')
+        init_mock.assert_called_once()
 
 
 TEST_JSON = {

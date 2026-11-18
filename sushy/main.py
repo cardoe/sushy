@@ -45,13 +45,42 @@ LOG = logging.getLogger(__name__)
 STANDARD_REGISTRY_PATH = 'standard_registries'
 
 
+class ExpandQueryField(base.CompositeField):
+    """The use of ``$expand`` in the service (ServiceRoot ``Expand``)."""
+
+    expand_all = base.Field('ExpandAll', adapter=bool)
+    """The asterisk (``*``) option of ``$expand`` is supported"""
+
+    levels = base.Field('Levels', adapter=bool)
+    """The ``$levels`` option of ``$expand`` is supported"""
+
+    links = base.Field('Links', adapter=bool)
+    """The tilde (``~``) option of ``$expand`` is supported"""
+
+    no_links = base.Field('NoLinks', adapter=bool)
+    """The period (``.``) option of ``$expand`` is supported"""
+
+    max_levels = base.Field('MaxLevels', adapter=utils.int_or_none)
+    """The maximum ``$levels`` option value of ``$expand``"""
+
+    def _load(self, body, resource, nested_in=None):
+        # NOTE: ExpandQuery is an object in every ServiceRoot schema
+        # version; treat anything else as not reported.
+        value = body
+        for key in self._path:
+            value = value.get(key) if isinstance(value, dict) else None
+        if not isinstance(value, dict):
+            return None
+        return super()._load(body, resource, nested_in)
+
+
 class ProtocolFeaturesSupportedField(base.CompositeField):
 
     excerpt_query = base.Field('ExcerptQuery')
     """The excerpt query parameter is supported"""
 
-    expand_query = base.Field('ExpandQuery')
-    """The expand query parameter is supported"""
+    expand_query = ExpandQueryField('ExpandQuery')
+    """The ``$expand`` options supported, None if not reported"""
 
     filter_query = base.Field('FilterQuery')
     """The filter query parameter is supported"""

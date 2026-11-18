@@ -1097,7 +1097,7 @@ class SystemTestCase(base.TestCase):
         # Test accessing expanded chassis property
         result = self.sys_inst.chassis_expanded
         mock_chassis.assert_called_once_with(
-            self.conn, '/redfish/v1/Chassis/1U?$expand=.($levels=1)',
+            self.conn, '/redfish/v1/Chassis/1U?$expand=.',
             redfish_version=self.sys_inst.redfish_version,
             registries=self.sys_inst.registries, root=self.sys_inst.root)
         self.assertEqual([mock_chassis.return_value], result)
@@ -1368,7 +1368,7 @@ class SystemTestCase(base.TestCase):
         result = self.sys_inst.storage_expanded
         mock_storage_collection.assert_called_once_with(
             self.conn,
-            '/redfish/v1/Systems/437XR1138R2/Storage?$expand=.($levels=1)',
+            '/redfish/v1/Systems/437XR1138R2/Storage?$expand=.',
             redfish_version='1.0.2',
             registries=None,
             root=None)
@@ -1381,8 +1381,7 @@ class SystemTestCase(base.TestCase):
         result = self.sys_inst.simple_storage_expanded
         mock_simple_storage_collection.assert_called_once_with(
             self.conn,
-            '/redfish/v1/Systems/437XR1138R2/SimpleStorage?'
-            '$expand=.($levels=1)',
+            '/redfish/v1/Systems/437XR1138R2/SimpleStorage?$expand=.',
             redfish_version='1.0.2',
             registries=None,
             root=None)

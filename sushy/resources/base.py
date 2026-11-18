@@ -21,6 +21,8 @@ from importlib import resources
 import io
 import json
 import logging
+from typing import ClassVar
+from typing import TypeVar
 import zipfile
 
 from sushy import exceptions
@@ -30,6 +32,14 @@ from sushy import utils
 
 
 LOG = logging.getLogger(__name__)
+
+_ResourceT = TypeVar('_ResourceT', bound='ResourceBase')
+
+# Responses to an $expand request that are retried without it: 400 Bad
+# Request and 501 Not Implemented for an unsupported query parameter or
+# option, 507 Insufficient Storage for a payload too large to return
+# (DSP0266 7.3).
+_EXPAND_RETRY_STATUS_CODES: frozenset[int] = frozenset({400, 501, 507})
 
 
 class Field:
@@ -760,6 +770,53 @@ class ResourceBase(metaclass=abc.ABCMeta):
     def path(self):
         return self._path
 
+    def _expand_no_links_supported(self) -> bool | None:
+        """Whether the service supports the period option of ``$expand``.
+
+        :returns: The ``NoLinks`` value of the service root
+            ``ProtocolFeaturesSupported.ExpandQuery``, or None if the
+            service does not report it.
+        """
+        features = getattr(self.root, 'protocol_features_supported', None)
+        expand_query = getattr(features, 'expand_query', None)
+        return getattr(expand_query, 'no_links', None)
+
+    def _get_expanded_resource(self, resource_cls: type[_ResourceT],
+                               path: str) -> _ResourceT:
+        """Get a resource with ``$expand=.`` applied when possible.
+
+        The query is left out when the service root reports that the
+        period option of ``$expand`` is not supported. When the service
+        rejects the query (HTTP 400, 501 or 507) the resource is requested
+        once more without it.
+
+        :param resource_cls: The class of the resource to get, which takes
+            the same constructor arguments as ``ResourceBase``.
+        :param path: The path of the resource, without a query string.
+        :returns: A ``resource_cls`` instance.
+        :raises: ResourceNotFoundError
+        :raises: ConnectionError
+        :raises: HTTPError
+        """
+        def get(resource_path: str) -> _ResourceT:
+            return resource_cls(
+                self._conn, resource_path,
+                redfish_version=self.redfish_version,
+                registries=self.registries, root=self.root)
+
+        if self._expand_no_links_supported() is False:
+            return get(path)
+
+        try:
+            return get(f'{path}{utils.EXPAND_NO_LINKS_QUERY}')
+        except exceptions.HTTPError as e:
+            if e.status_code not in _EXPAND_RETRY_STATUS_CODES:
+                raise
+            LOG.warning('Service rejected $expand for %(path)s with HTTP '
+                        '%(status)s, retrying without it',
+                        {'path': path, 'status': e.status_code})
+            return get(path)
+
     def clone_resource(self, new_resource, path=''):
         """Instantiate given resource using existing BMC connection context"""
         return new_resource(
@@ -898,6 +955,51 @@ class ResourceCollectionBase(ResourceLinksBase):
     members_identities = Field('Members', default=[],
                                adapter=utils.get_members_identities)
     """A tuple with the members identities"""
+
+    _supports_expanded_members: ClassVar[bool] = False
+    """Members can be built from the inlined JSON of an expanded collection.
+
+    Set to True on collections whose ``_resource_type`` accepts a
+    ``json_doc`` argument, so that a collection retrieved with
+    :data:`sushy.utils.EXPAND_NO_LINKS_QUERY` needs no request per member.
+    """
+
+    @utils.cache_it
+    def get_members(self) -> list[ResourceBase]:
+        """Return a list of ``_resource_type`` objects present in collection
+
+        When :attr:`_supports_expanded_members` is set, members inlined by
+        ``$expand`` are built from their JSON and only members returned as
+        references are fetched, as a service may leave members it cannot
+        expand as references (DSP0266 7.3.2).
+
+        :returns: A list of ``_resource_type`` objects
+        """
+        if not self._supports_expanded_members:
+            return super().get_members()
+
+        members: list[ResourceBase] = []
+        for member in (self._json or {}).get('Members') or []:
+            path = (member.get('@odata.id')
+                    if isinstance(member, dict) else None)
+            if not path:
+                LOG.warning('Could not find the \'@odata.id\' attribute for '
+                            'member of %(path)s: %(member)s',
+                            {'path': self._path, 'member': member})
+                continue
+            path = path.rstrip('/')
+
+            if utils.is_resource_reference(member):
+                try:
+                    members.append(self.get_member(path))
+                except exceptions.ResourceNotFoundError:
+                    LOG.warning('Skipping missing collection member %s', path)
+                continue
+
+            members.append(self._resource_type(
+                self._conn, path, redfish_version=self.redfish_version,
+                registries=self.registries, root=self.root, json_doc=member))
+        return members
 
 
 class MutableResourceCollectionBase(ResourceCollectionBase):

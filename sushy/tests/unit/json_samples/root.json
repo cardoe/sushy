@@ -7,7 +7,13 @@
     "Product": "Product",
     "ProtocolFeaturesSupported": {
         "ExcerptQuery": true,
-        "ExpandQuery": false,
+        "ExpandQuery": {
+            "ExpandAll": false,
+            "Levels": true,
+            "Links": false,
+            "MaxLevels": 3,
+            "NoLinks": true
+        },
         "FilterQuery": true,
         "OnlyMemberQuery": true,
         "SelectQuery": false
