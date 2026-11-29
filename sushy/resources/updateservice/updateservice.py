@@ -197,3 +197,27 @@ class UpdateService(base.ResourceBase):
             self._firmware_inventory_path,
             redfish_version=self.redfish_version,
             registries=self.registries, root=self.root)
+
+    @property
+    @utils.cache_it
+    def firmware_inventory_expanded(self):
+        """FirmwareInventory collection with its members expanded.
+
+        Requests the collection with ``$expand=.`` so that all members are
+        returned in a single request, see
+        :meth:`sushy.resources.base.ResourceBase._get_expanded_resource`.
+        Members the service returns as references are fetched
+        individually.
+
+        :raises: MissingAttributeError if 'FirmwareInventory/@odata.id'
+            field is missing.
+        :returns: `SoftwareInventoryCollection` instance
+        """
+        if not self._firmware_inventory_path:
+            raise exceptions.MissingAttributeError(
+                attribute='FirmwareInventory/@odata.id',
+                resource=self._path)
+
+        return self._get_expanded_resource(
+            softwareinventory.SoftwareInventoryCollection,
+            self._firmware_inventory_path)

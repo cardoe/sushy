@@ -1,0 +1,9 @@
+---
+features:
+  - |
+    Adds the ``UpdateService.firmware_inventory_expanded`` property, which
+    retrieves the ``FirmwareInventory`` collection with ``$expand=.`` so
+    all members are returned in a single request when the service supports
+    it. ``SoftwareInventoryCollection`` members are built from the expanded
+    document, and members the service returns as references are fetched
+    individually.
